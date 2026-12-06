@@ -30,6 +30,10 @@ class User(db.Model, UserMixin):
     gold = db.Column(db.Integer, default=0, nullable=False)
     seasonal_pass_season = db.Column(db.Integer, default=-1)  # last season the Pass Stagionale was bought
 
+    # Notifiche e onboarding
+    notify_email = db.Column(db.Boolean, default=True, nullable=False)          # email per eventi importanti
+    onboarding_dismissed = db.Column(db.Boolean, default=False, nullable=False)  # checklist "primi passi" nascosta
+
     team = db.relationship('Team', back_populates='manager', uselist=False, lazy='select')
 
     def set_password(self, password):

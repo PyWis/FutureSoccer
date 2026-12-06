@@ -34,7 +34,9 @@ Ogni atleta è generato proceduralmente con attributi unici:
 | **Resistenza** | Durata fisica e recupero |
 
 - Le abilità individuali partono nel range **0.5–4.5** (rosa iniziale e offerte di mercato base); con lo **Scouting Avanzato** si arriva fino a **6.5** e con lo **Scouting Gold** fino a circa **7.0**. Tutte le skill possono crescere con l'allenamento fino al tetto massimo di **10.0**
-- **Freschezza** (scala 0–10): influenza la partecipazione alle partite; i giocatori esausti (freschezza sotto 2) sono esclusi automaticamente
+- **Freschezza** (scala 0–10): pesa sulla forza in campo (a 10 il giocatore rende il 100%, a 0 il 70%); i giocatori esausti (freschezza sotto 2) sono esclusi automaticamente
+- **Resistenza**: riduce il calo di freschezza in partita (−4% per punto) e il rischio infortuni
+- **Giovani talenti 🌱**: alcune offerte di mercato (e dello Scouting Gold) sono ragazzi di 16–18 anni con un **potenziale nascosto**; fino a 23 anni, finché non lo raggiungono, l'allenamento riesce molto più spesso e rende di più. Lo Scouting Avanzato ne stima il potenziale in stelle
 - **Infortuni**: penalizzano pesantemente la freschezza (da −5 a −12), potendola portare in negativo; vengono gestiti in tempo reale durante le partite e recuperati con le sessioni Benessere
 - **Tre tipologie** di giocatore (uomo, donna, cyber): ognuna con un range di carisma nascosto diverso (uomo 1–8, donna 4–12, cyber 1–5) che incide sull'influenza social della squadra
 - **Recupero automatico**: +0.3 di freschezza per ogni giorno di riposo (tetto 10)
@@ -45,8 +47,14 @@ Ogni atleta è generato proceduralmente con attributi unici:
 
 - **6 turni di gioco** + eventuale turno di supplementare in caso di parità
 - **30 secondi reali per turno**: adrenalina pura con decisioni rapide
+- **Modello gol a curva morbida**: in ogni turno ogni squadra ha 2 occasioni; la probabilità di gol cresce con il rapporto attacco / (difesa + porta) avversari ma non scende mai sotto un minimo, quindi la sorpresa è sempre possibile (il vecchio modello a soglia rendeva impossibile segnare contro una difesa doppia del proprio attacco)
+- **Tattiche (sasso-carta-forbice)**: Contropiede > Pressing > Possesso > Contropiede, più Equilibrato neutro. Vantaggio +12% gol, svantaggio −8%; il Pressing stanca di più
+- **Chimica**: 4 titolari dello stesso tipo (uomo/donna/cyber) danno +3% di forza, 5 danno +6%
+- **Marcatori realistici**: segnano soprattutto i giocatori con attacco alto
+- **Cronaca viva**: frasi variate, parate, occasioni mancate, barra della pressione turno per turno e riepilogo a fine gara (marcatori, MVP, pressione media)
 - **Formazione tattica**: 1 portiere + fino a 3 difensori + fino a 3 attaccanti + riserve
 - **Modificatori di ingaggio**: dal −20% al +10% sui gol per personalizzare l'approccio (gli ingaggi aggressivi aumentano anche il rischio infortuni, quelli bassi riducono il calo di freschezza)
+- **Bilanciamento verificato**: `python tools/simulate_balance.py` gioca migliaia di partite con il motore reale e confronta il modello attuale con quello precedente
 - **Sostituzioni in tempo reale** con effetto dal turno successivo
 - **Cambio di ruolo live**: sposta giocatori tra le posizioni durante la partita (nel rispetto dei limiti di formazione)
 - **Log eventi turno per turno**: gol, infortuni, esclusioni per stanchezza
@@ -133,6 +141,14 @@ Ogni atleta è generato proceduralmente con attributi unici:
 | **Sabato** | Allenamento gratuito P200k (con struttura) |
 | **Domenica** | **MATCH DAY** — amichevoli e sfide PvP |
 
+### 🔔 Notifiche, App e Onboarding
+
+- **Centro notifiche** con campanella: match day, sfide PvP in partenza, aste in chiusura, nuove offerte sponsor
+- **Email** (Brevo) per gli eventi importanti, disattivabili dall'utente
+- **Notifiche del browser** mentre il gioco è aperto (anche come app installata)
+- **PWA**: installabile da telefono («Aggiungi a schermata Home»), con pagina offline
+- **Primi passi**: checklist in dashboard che si spunta da sola in base allo stato di gioco, più una **Guida** completa
+
 ### 👤 Sistema Utenti
 
 - **Registrazione con verifica email** (integrazione Brevo)
@@ -181,7 +197,7 @@ Il gioco include una **valuta premium (Gold)** con wallet sull'utente, registro 
 - **Slot sponsor secondario extra** — 1 Gold/mese, max 1 (oltre i 2 base)
 - **Sponsor Gold** (10 Gold) — sponsor €4M/sett. per 5 settimane; se l'aiuto della Federazione è attivo, lo salda e resta bloccato in principale per 10 settimane
 - **Sponsor Stadio** (5 Gold) — trasforma lo sponsor principale in Sponsor Stadio per 50 settimane: blocca la manutenzione (niente degradazione)
-- **Boost freschezza** (1 Gold) — +2 freschezza istantanea a tutti i giocatori
+- **Boost freschezza** (1 Gold) — +2 freschezza istantanea a tutti i giocatori (**non disponibile nei match day**, per fair play: la freschezza ora pesa sulla forza)
 - Il **superadmin** può regalare 10 Gold a tutti gli utenti dalla dashboard
 
 ### Roadmap monetizzazione (da implementare)
@@ -222,11 +238,24 @@ Sponsor / Vendite Mercato  ←  Qualità Squadra Migliorata
 | **Auth** | Flask-Login + Flask-Bcrypt |
 | **Email** | Brevo API (ex Sendinblue) |
 | **Frontend** | HTML5 / CSS3 / Jinja2 / Vanilla JS |
-| **Database** | SQLite (scalabile a PostgreSQL) |
+| **Database** | SQLite in sviluppo, PostgreSQL in produzione |
 | **Font** | Orbitron — estetica futuristica |
 
 ### Parametri di gioco
-Tutte le costanti di bilanciamento (orologio, partite, allenamento, mercato, sponsor, strutture, leghe, social) sono documentate in un unico riferimento: [`parametri.py`](parametri.py).
+Le costanti di bilanciamento sono in [`app/parametri.py`](app/parametri.py), che è la **fonte reale** importata dal codice (motore partita, scheduler, generatori, talenti, notifiche): cambiare un valore lì cambia il gioco. Le sezioni non ancora collegate indicano il modulo che fa da fonte. `parametri.py` in radice resta per compatibilità.
+
+### Architettura
+- `app/routes/` — route HTTP (sottili)
+- `app/services/` — logica di gioco indipendente dalle route: `economy` (sponsor, prestiti, Federazione, cedole, Gold), `market` (aste), `social_events`, `wellness` (benessere, ritiro, eventi annuali, recupero freschezza), `notifications`, `onboarding`, `team_events` (orchestratore)
+- `app/utils/match_engine.py` — motore partita; `app/utils/commentary.py` — cronaca
+- `app/scheduler.py` + `worker.py` — tick di gioco con lease su DB
+
+### Test
+```bash
+pip install -r requirements-dev.txt
+python -m pytest                       # unit test, servizi, route e controlli di bilanciamento
+python tools/simulate_balance.py -n 5000   # report Monte Carlo vecchio vs nuovo modello
+```
 
 ### Scalabilità
 - Architettura modulare a blueprint Flask
@@ -234,7 +263,10 @@ Tutte le costanti di bilanciamento (orologio, partite, allenamento, mercato, spo
 - Sistema email transazionale già integrato (Brevo)
 - Struttura pronta per deployment su cloud (Heroku, Railway, Render, AWS)
 
-> ⚠️ In deployment WSGI multi-processo (gunicorn/uwsgi) lo scheduler di gioco va avviato esplicitamente in un solo worker (vedi `run.py` / `SCHEDULER_ENABLED`).
+### Produzione
+- **Database**: PostgreSQL (`DATABASE_URL=postgresql://...`, driver `psycopg2-binary` incluso; gli URL `postgres://` vengono convertiti in automatico)
+- **Scheduler separato**: web con `SCHEDULER_ENABLED=0` (es. `gunicorn -w 4 run:app`) e **un** processo `python worker.py`. Un lease su DB (`scheduler_locks`) impedisce che due processi eseguano lo stesso tick, quindi un avvio doppio per errore è innocuo
+- Imposta `BASE_URL` per i link nelle email di notifica
 
 ---
 
@@ -271,12 +303,13 @@ Apri il browser su `http://localhost:5000` e inizia a costruire la tua squadra d
 
 - [x] Servizi Streaming (ricavi a partita in casa)
 - [x] Spogliatoi (sessioni di fisioterapia settimanali)
+- [x] Notifiche (in-app, email, browser) per match, aste e sponsor
+- [x] App mobile (PWA)
+- [x] Tattiche (sasso-carta-forbice) e chimica di squadra
+- [x] Sistema di talenti (giocatori giovani con potenziale nascosto)
+- [ ] Web Push con app chiusa (richiede chiavi VAPID)
 - [ ] Lega stagionale con playoff
-- [ ] Notifiche push (match, mercato, sponsor)
-- [ ] App mobile (PWA)
 - [ ] Torneo internazionale cross-server
-- [ ] Modalità allenatore avanzata con tattiche personalizzabili
-- [ ] Sistema di talenti (giocatori giovani con potenziale nascosto)
 
 ---
 

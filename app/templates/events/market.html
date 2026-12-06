@@ -131,7 +131,14 @@
             {{ {'uomo':'👨','donna':'👩','cyber':'🤖'}[offer.offer_type] }} {{ offer.offer_type|upper }}
           </span>
           <span class="badge badge-cyan">{{ offer.offer_age }} anni</span>
+          {% if offer.offer_age <= 18 %}<span class="badge badge-green" title="I giovani possono avere un potenziale nascosto">🌱 Giovane</span>{% endif %}
         </div>
+        {% if offer.is_scouted and offer.offer_potential %}
+        <div style="margin-top:.5rem;font-size:.78rem;color:var(--success);">
+          🔍 Rapporto scout: talento, potenziale stimato
+          {{ '★' * potential_stars(offer.offer_potential) }}{{ '☆' * (5 - potential_stars(offer.offer_potential)) }}
+        </div>
+        {% endif %}
       </div>
 
       <div style="flex:1;min-width:200px;">

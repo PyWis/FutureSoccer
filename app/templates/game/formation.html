@@ -73,7 +73,41 @@
   <p style="font-size:.75rem;color:var(--muted);margin-top:.25rem;">
     L'impegno alto aumenta i gol (+10%) ma anche gli infortuni (+3%/turno);
     l'impegno basso riduce i gol (−20%) ma dimezza il calo di freschezza.
+    La <strong>freschezza</strong> pesa sulla forza: a 10 un giocatore rende il 100%, a 0 il 70%.
+    La <strong>resistenza</strong> riduce il calo di freschezza in partita (−4% per punto).
   </p>
+</div>
+
+<!-- ── TACTIC ── -->
+<div class="card mb-3">
+  <h3 style="margin-bottom:.5rem;">🧠 TATTICA</h3>
+  <div class="eng-grid">
+    {% for val, t in tactic_options.items() %}
+    <label class="eng-card">
+      <input type="radio" name="tactic" value="{{ val }}"
+             {% if (formation.tactic or 'equilibrato') == val %}checked{% endif %}
+             onchange="this.form.submit()">
+      <div class="eng-inner">
+        <div class="eng-name">{{ t.label }}</div>
+        <div class="eng-mod">{{ t.desc }}</div>
+      </div>
+    </label>
+    {% endfor %}
+  </div>
+  <p style="font-size:.75rem;color:var(--muted);margin-top:.25rem;">
+    Sasso-carta-forbice: <strong>Contropiede</strong> batte Pressing, <strong>Pressing</strong> batte Possesso,
+    <strong>Possesso</strong> batte Contropiede. Chi ha la tattica vincente ottiene +12% di probabilità gol,
+    chi la subisce −8%. La tattica avversaria si scopre solo in partita.
+  </p>
+  {% if strength.chemistry %}
+  <p style="font-size:.78rem;color:var(--success);margin-top:.35rem;">
+    🔗 Chimica di squadra: +{{ strength.chemistry }}% a tutta la forza (molti titolari dello stesso tipo).
+  </p>
+  {% else %}
+  <p style="font-size:.75rem;color:var(--muted);margin-top:.35rem;">
+    🔗 Chimica: schiera almeno 4 titolari dello stesso tipo (uomo/donna/cyber) per un bonus di forza (+3%, +6% con 5).
+  </p>
+  {% endif %}
 </div>
 
 <!-- ── PLAYER TABLE ── -->

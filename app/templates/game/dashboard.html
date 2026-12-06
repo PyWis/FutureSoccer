@@ -16,6 +16,31 @@
   </div>
 </div>
 
+{% if onboarding and not onboarding.complete %}
+<div class="card mb-3" style="border-color:rgba(0,245,255,.35);">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.6rem;">
+    <h3>🚀 PRIMI PASSI <span style="font-size:.75rem;color:var(--muted);">{{ onboarding.done }}/{{ onboarding.total }}</span></h3>
+    <div style="display:flex;gap:.5rem;">
+      <a href="{{ url_for('game.guide') }}" class="btn btn-secondary btn-sm">📖 Guida</a>
+      <form method="POST" action="{{ url_for('game.onboarding_dismiss') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-secondary btn-sm" title="Nascondi la checklist">✕</button>
+      </form>
+    </div>
+  </div>
+  <div style="height:6px;background:var(--card-border);border-radius:3px;overflow:hidden;margin-bottom:.8rem;">
+    <div style="height:100%;width:{{ (onboarding.done / onboarding.total * 100)|int }}%;background:linear-gradient(90deg,var(--cyan),var(--purple));"></div>
+  </div>
+  {% for s in onboarding.steps %}
+  <a href="{{ url_for(s.endpoint) }}" style="display:flex;gap:.7rem;align-items:flex-start;padding:.45rem 0;text-decoration:none;color:var(--text);{% if s.done %}opacity:.5;{% endif %}">
+    <span style="font-size:1rem;">{{ '✅' if s.done else '⬜' }}</span>
+    <span><strong style="{% if s.done %}text-decoration:line-through;{% endif %}">{{ s.label }}</strong>
+      <span style="display:block;font-size:.75rem;color:var(--muted);">{{ s.hint }}</span></span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
 {% if not team %}
 <div class="card card-glow" style="text-align:center;padding:4rem 2rem;max-width:600px;margin:0 auto;">
   <div style="font-size:4rem;margin-bottom:1rem;">🏟️</div>

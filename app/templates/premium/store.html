@@ -141,7 +141,7 @@
   </div>
   <div class="card">
     <h3>⚡ Boost freschezza</h3>
-    <p style="font-size:.82rem;color:var(--muted);margin:.4rem 0;">{{ fresh_cost }} Gold → +2 freschezza a tutti i giocatori, subito.</p>
+    <p style="font-size:.82rem;color:var(--muted);margin:.4rem 0;">{{ fresh_cost }} Gold → +2 freschezza a tutti i giocatori, subito. <em>Non disponibile nei match day (fair play).</em></p>
     <form method="POST" action="{{ url_for('premium.freshness_boost') }}" data-confirm="Usare {{ fresh_cost }} Gold per +2 freschezza a tutti?">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-primary btn-sm btn-block"

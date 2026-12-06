@@ -49,6 +49,16 @@
   .timer-fill{height:100%;background:var(--cyan);border-radius:2px;transition:width 1s linear;}
   .sub-form{margin-top:.7rem;padding-top:.7rem;border-top:1px solid var(--card-border);}
   .sub-select{background:var(--card);color:var(--text);border:1px solid var(--card-border);border-radius:6px;padding:.3rem .4rem;font-size:.75rem;width:100%;}
+  .pressure-wrap{margin-top:.8rem;}
+  .pressure-label{display:flex;justify-content:space-between;font-size:.68rem;color:var(--muted);letter-spacing:1px;margin-bottom:.25rem;}
+  .pressure-bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--card-border);}
+  .pressure-home{background:var(--cyan);transition:width .6s ease;}
+  .pressure-away{background:var(--purple);transition:width .6s ease;}
+  .event-chance{color:#ffc800;}
+  .event-tactic{color:var(--purple);}
+  .hl-grid{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;text-align:left;margin-top:1rem;}
+  .hl-box{background:rgba(255,255,255,.03);border:1px solid var(--card-border);border-radius:10px;padding:.6rem .8rem;font-size:.8rem;}
+  .hl-title{font-size:.65rem;letter-spacing:2px;color:var(--muted);text-transform:uppercase;margin-bottom:.3rem;}
   .completed-banner{text-align:center;padding:1.5rem;background:rgba(0,245,255,.06);border:2px solid var(--cyan);border-radius:16px;margin-bottom:1.2rem;}
 </style>
 {% endblock %}
@@ -78,13 +88,23 @@
       <div class="turn-pill">T{{ t }}</div>
     {% endif %}
     {% endfor %}
-    <!-- Extra time pill -->
-    {% if match.current_turn >= 7 %}
+    <!-- Extra time pill (only when extra time is/was actually played) -->
+    {% if turns|length > 7 or (match.status == 'active' and match.current_turn >= 7) %}
       <div class="turn-pill extra {% if match.current_turn == 7 %}current{% endif %}">ET</div>
     {% else %}
       <div class="turn-pill" style="opacity:.3;">ET</div>
     {% endif %}
   </div>
+
+  {% if turns %}
+  <div class="pressure-wrap">
+    <div class="pressure-label"><span>PRESSIONE {{ my_pressure }}%</span><span>{{ 100 - my_pressure }}%</span></div>
+    <div class="pressure-bar">
+      <div class="{{ 'pressure-home' if is_home else 'pressure-away' }}" style="width:{{ my_pressure }}%;"></div>
+      <div class="{{ 'pressure-away' if is_home else 'pressure-home' }}" style="width:{{ 100 - my_pressure }}%;"></div>
+    </div>
+  </div>
+  {% endif %}
 
   {% if match.status == 'active' %}
   <div style="font-size:.75rem;color:var(--muted);margin-top:.4rem;">
@@ -130,6 +150,30 @@
       <div style="font-weight:700;font-size:1.1rem;color:var(--danger);">Sconfitta</div>
     {% endif %}
   {% endif %}
+  <div class="hl-grid">
+    <div class="hl-box">
+      <div class="hl-title">⚽ Marcatori {{ home_team_name }}</div>
+      {% for name, n in highlights.home_scorers %}<div>{{ name }}{% if n > 1 %} ×{{ n }}{% endif %}</div>
+      {% else %}<div style="color:var(--muted);">—</div>{% endfor %}
+    </div>
+    <div class="hl-box">
+      <div class="hl-title">⚽ Marcatori {{ away_team_name }}</div>
+      {% for name, n in highlights.away_scorers %}<div>{{ name }}{% if n > 1 %} ×{{ n }}{% endif %}</div>
+      {% else %}<div style="color:var(--muted);">—</div>{% endfor %}
+    </div>
+    <div class="hl-box">
+      <div class="hl-title">📊 Pressione media</div>
+      <div>La tua squadra: <strong>{{ avg_my_pressure }}%</strong></div>
+      <div style="color:var(--muted);font-size:.72rem;">Occasioni mancate: {{ highlights.home_chances if is_home else highlights.away_chances }}
+        vs {{ highlights.away_chances if is_home else highlights.home_chances }}</div>
+    </div>
+    <div class="hl-box">
+      <div class="hl-title">⭐ MVP</div>
+      {% if highlights.mvp %}
+      <div><strong>{{ highlights.mvp.name }}</strong> — {{ highlights.mvp.goals }} gol</div>
+      {% else %}<div style="color:var(--muted);">Nessun marcatore</div>{% endif %}
+    </div>
+  </div>
   <a href="{{ url_for('match.lobby') }}" class="btn btn-outline" style="margin-top:.75rem;display:inline-block;">
     Torna alla Lobby
   </a>
@@ -144,6 +188,7 @@
     <div class="lineup-title" style="color:var(--cyan);">
       {{ 'La mia Squadra' if is_home else opp_name if not is_home else 'Avversario' }}
       — {{ my_lineup.get('engagement', 'normale')|capitalize }}
+      · {{ tactics.get(my_lineup.get('tactic', 'equilibrato'), tactics['equilibrato']).label }}
     </div>
 
     {% macro skill_pills(p) %}
@@ -282,6 +327,7 @@
   <div class="lineup-card" style="border-color:rgba(123,47,255,.2);">
     <div class="lineup-title" style="color:var(--purple);">
       {{ opp_name }} — {{ opp_lineup.get('engagement', 'normale')|capitalize }}
+      {% if match.current_turn >= 1 %}· {{ tactics.get(opp_lineup.get('tactic', 'equilibrato'), tactics['equilibrato']).label }}{% endif %}
     </div>
 
     {% macro opp_skill_pills(p) %}
@@ -356,8 +402,10 @@
         <div class="event-icon
           {% if ev.type == 'goal' %}event-goal
           {% elif ev.type == 'injury' %}event-injury
+          {% elif ev.type == 'chance' %}event-chance
+          {% elif ev.type == 'tactic' %}event-tactic
           {% else %}event-freshness{% endif %}">
-          {% if ev.type == 'goal' %}⚽{% elif ev.type == 'injury' %}🚑{% else %}😓{% endif %}
+          {% if ev.type == 'goal' %}⚽{% elif ev.type == 'injury' %}🚑{% elif ev.type == 'chance' %}🎯{% elif ev.type == 'tactic' %}🧠{% elif ev.type == 'forfeit' %}🏳️{% else %}😓{% endif %}
         </div>
         <div>{{ ev.text }}</div>
       </div>

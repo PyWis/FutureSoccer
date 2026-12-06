@@ -4,6 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}FutureSoccer 2099{% endblock %}</title>
+  <link rel="manifest" href="{{ url_for('pwa.manifest') }}">
+  <meta name="theme-color" content="#0a0a1a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}">
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Exo+2:wght@300;400;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
@@ -301,6 +308,10 @@
     footer{text-align:center;padding:1.5rem;color:var(--muted);font-size:.75rem;
       border-top:1px solid var(--card-border);margin-top:3rem;}
     footer span{color:var(--cyan);}
+    .notif-bell{position:relative;text-decoration:none;font-size:1.1rem;margin-right:.25rem;}
+    .notif-count{position:absolute;top:-6px;right:-9px;background:var(--danger);color:#fff;border-radius:9px;
+      font-size:.6rem;font-weight:700;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;}
+    .notif-count.hidden{display:none;}
   </style>
   {% block extra_head %}{% endblock %}
 </head>
@@ -469,6 +480,15 @@
     </a>
 
     <div class="nav-section-label" style="margin-top:.5rem;">Account</div>
+    <a href="{{ url_for('notifications.index') }}"
+       class="nav-item {% if request.endpoint and 'notifications.' in request.endpoint %}active{% endif %}">
+      <span class="nav-icon">🔔</span><span class="nav-label">Notifiche</span>
+      {% if g_unread %}<span style="margin-left:auto;font-size:.7rem;color:var(--danger);font-weight:700;">{{ g_unread }}</span>{% endif %}
+    </a>
+    <a href="{{ url_for('game.guide') }}"
+       class="nav-item {% if request.endpoint == 'game.guide' %}active{% endif %}">
+      <span class="nav-icon">📖</span><span class="nav-label">Guida</span>
+    </a>
     <a href="{{ url_for('game.profile') }}"
        class="nav-item {% if request.endpoint == 'game.profile' %}active{% endif %}">
       <span class="nav-icon">👤</span><span class="nav-label">Profilo</span>
@@ -518,6 +538,8 @@
         {% elif g_is_sponsor and not current_user.is_superadmin %}
           <a href="{{ url_for('events.sponsors') }}" class="event-pill">💼 Sponsor</a>
         {% endif %}
+        <a href="{{ url_for('notifications.index') }}" class="notif-bell" title="Notifiche" aria-label="Notifiche">🔔<span
+           class="notif-count {% if not g_unread %}hidden{% endif %}" id="notifCount">{{ g_unread }}</span></a>
         <span class="topbar-user">{{ current_user.username }}</span>
       </div>
     {% else %}
@@ -625,6 +647,41 @@
       }, {icon:el.dataset.confirmIcon, title:el.dataset.confirmTitle});
     }, true);
   })();
+</script>
+<script>
+  // PWA: register the service worker (installable app + offline page)
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function(){ navigator.serviceWorker.register('/sw.js', {scope: '/'}).catch(function(){}); });
+  }
+  {% if current_user.is_authenticated %}
+  // Notifications: poll unread count; show browser notifications for new items
+  (function(){
+    var KEY='fs_last_notif_id', badge=document.getElementById('notifCount');
+    var last=parseInt(localStorage.getItem(KEY)||'0',10);
+    function show(item){
+      if(!('Notification' in window) || Notification.permission!=='granted') return;
+      var opts={body:item.text, icon:'/static/icons/icon-192.png', tag:'fs-'+item.id, data:{url:item.url}};
+      if(navigator.serviceWorker && navigator.serviceWorker.controller){
+        navigator.serviceWorker.ready.then(function(reg){ reg.showNotification('FutureSoccer', opts); });
+      } else {
+        var n=new Notification('FutureSoccer', opts); n.onclick=function(){ window.focus(); location.href=item.url; };
+      }
+    }
+    function poll(){
+      fetch('{{ url_for('notifications.api_unread') }}?after='+last, {credentials:'same-origin'})
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(d){
+          if(!d) return;
+          if(badge){ badge.textContent=d.count; badge.classList.toggle('hidden', !d.count); }
+          // First run on this device: don't replay old notifications, just remember the latest id
+          if(localStorage.getItem(KEY)===null){ last=d.max_id||0; localStorage.setItem(KEY, String(last)); return; }
+          d.items.forEach(function(it){ show(it); last=Math.max(last, it.id); });
+          localStorage.setItem(KEY, String(last));
+        }).catch(function(){});
+    }
+    poll(); setInterval(poll, 60000);
+  })();
+  {% endif %}
 </script>
 {% block extra_js %}{% endblock %}
 </body>

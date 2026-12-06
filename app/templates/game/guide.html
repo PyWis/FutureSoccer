@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Guida — FutureSoccer{% endblock %}
+{% block topbar_title %}📖 Guida{% endblock %}
+{% block content %}
+<div class="page-header"><h1>GUIDA DEL MANAGER</h1>
+  <p class="text-muted">Tutto quello che serve per costruire una squadra vincente nel 2099.</p></div>
+
+{% if onboarding %}
+<div class="card mb-3">
+  <h3 style="margin-bottom:.5rem;">🚀 I tuoi progressi — {{ onboarding.done }}/{{ onboarding.total }}</h3>
+  {% for s in onboarding.steps %}
+  <div style="padding:.25rem 0;">{{ '✅' if s.done else '⬜' }} <a href="{{ url_for(s.endpoint) }}">{{ s.label }}</a></div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="card mb-3">
+  <h3>📅 La settimana di gioco</h3>
+  <p class="text-muted" style="font-size:.85rem;">Il tempo scorre anche quando sei offline: per impostazione predefinita 1 ora reale = 1 giorno di gioco.</p>
+  <ul style="line-height:1.8;font-size:.88rem;">
+    <li><strong>Lunedì</strong> — nuova offerta di mercato, puoi inviare sfide PvP.</li>
+    <li><strong>Martedì / Giovedì</strong> — allenamento (mercoledì e venerdì per recuperare la sessione).</li>
+    <li><strong>Mercoledì / Domenica</strong> — <strong>match day</strong>: amichevoli e sfide PvP.</li>
+    <li><strong>Venerdì</strong> — nuova offerta sponsor.</li>
+    <li><strong>Sabato</strong> — allenamento P200k gratuito con il Centro di Allenamento.</li>
+  </ul>
+</div>
+
+<div class="card mb-3">
+  <h3>⚽ Come si vincono le partite</h3>
+  <ul style="line-height:1.8;font-size:.88rem;">
+    <li>Una partita dura {{ P.MATCH_REGULAR_TURNS }} turni (+1 supplementare in caso di parità). In ogni turno ogni squadra ha
+      <strong>{{ P.GOAL_CHANCES_PER_TURN }} occasioni</strong>, quindi può segnare fino a {{ P.GOAL_CHANCES_PER_TURN }} gol.</li>
+    <li>La probabilità di gol cresce con il rapporto tra il tuo <strong>attacco</strong> e <strong>difesa + porta</strong> avversari,
+      ma non va mai a zero: anche la squadra più debole ha sempre una possibilità.</li>
+    <li><strong>Freschezza</strong>: un giocatore a 10 rende il 100%, a 0 il {{ (P.FRESHNESS_STRENGTH_MIN * 100)|int }}%. Sotto
+      {{ P.FRESHNESS_MATCH_THRESHOLD|int }} viene escluso. Recupera {{ P.FRESHNESS_DAILY_RECOVERY }} al giorno a riposo.</li>
+    <li><strong>Resistenza</strong>: −{{ (P.RESISTENZA_FRESH_REDUCTION * 100)|int }}% di calo di freschezza in partita per ogni punto.</li>
+    <li><strong>Tattica</strong> (sasso-carta-forbice): Contropiede batte Pressing, Pressing batte Possesso, Possesso batte Contropiede.
+      Vantaggio +{{ ((P.TACTIC_WIN_MULT - 1) * 100)|round|int }}% gol, svantaggio −{{ ((1 - P.TACTIC_LOSE_MULT) * 100)|round|int }}%. Il Pressing stanca di più.</li>
+    <li><strong>Chimica</strong>: 4 titolari dello stesso tipo danno +3% di forza, 5 danno +6%.</li>
+    <li><strong>Impegno</strong>: aggressivo = +10% gol ma più infortuni; basso = −20% gol ma metà del calo di freschezza.</li>
+    <li>I gol li segnano soprattutto i giocatori con <strong>attacco</strong> alto.</li>
+  </ul>
+</div>
+
+<div class="card mb-3">
+  <h3>🌱 Giovani talenti</h3>
+  <p style="font-size:.88rem;line-height:1.7;">Alcune offerte di mercato sono ragazzi di {{ P.TALENT_AGE_RANGE[0] }}–{{ P.TALENT_AGE_RANGE[1] }} anni con skill basse
+    ma un <strong>potenziale nascosto</strong>. Finché hanno al massimo {{ P.TALENT_MAX_AGE }} anni e non l'hanno raggiunto, l'allenamento
+    riesce molto più spesso (+{{ (P.TALENT_TRAINING_PROB_BONUS * 100)|int }} punti) e rende di più (+{{ P.TALENT_TRAINING_EXTRA_DELTA }}).
+    Con lo Scouting Avanzato il rapporto dello scout ti dà una stima in stelle.</p>
+</div>
+
+<div class="card mb-3">
+  <h3>💰 Economia</h3>
+  <ul style="line-height:1.8;font-size:.88rem;">
+    <li>Gli <strong>sponsor</strong> sono l'entrata principale: valgono di più se la tua top-7 è forte.</li>
+    <li>Le <strong>strutture</strong> perdono stelle ogni mese: pianifica la manutenzione.</li>
+    <li>Se il budget va in rosso interviene la <strong>Federazione</strong>, ma dopo 25 settimane di crisi le skill vengono dimezzate.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>🔔 Notifiche e app</h3>
+  <p style="font-size:.88rem;line-height:1.7;">Dalla pagina <a href="{{ url_for('notifications.index') }}">Notifiche</a> puoi attivare gli avvisi del browser
+    e le email per match day, sfide e aste in chiusura. Da telefono usa «Aggiungi a schermata Home» per installare FutureSoccer come app.</p>
+</div>
+{% endblock %}

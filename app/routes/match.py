@@ -510,8 +510,19 @@ def view(match_id):
     away_team_name = ('Squadra del Bar' if match.away_team_id is None
                       else (match.away_team.name if match.away_team else 'Ospite'))
 
+    from app.utils.match_engine import match_highlights
+    from app.parametri import TACTICS
+    highlights = match_highlights(turns)
+    last_pressure = turns[-1].get('home_pressure', 50) if turns else 50
+    my_pressure = last_pressure if is_home else 100 - last_pressure
+    avg_my_pressure = highlights['home_pressure'] if is_home else highlights['away_pressure']
+
     return render_template(
         'match/match.html',
+        highlights=highlights,
+        my_pressure=my_pressure,
+        avg_my_pressure=avg_my_pressure,
+        tactics=TACTICS,
         match=match,
         team=team,
         is_home=is_home,

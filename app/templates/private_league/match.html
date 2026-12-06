@@ -103,7 +103,7 @@
         {% elif event.type == 'injury' %}color:var(--warning);
         {% elif event.type == 'forfeit' %}color:var(--danger);font-weight:700;
         {% else %}color:var(--muted);{% endif %}">
-        {% if event.type == 'goal' %}⚽ {% elif event.type == 'injury' %}🚑 {% elif event.type == 'forfeit' %}🚩 {% endif %}
+        {% if event.type == 'goal' %}⚽ {% elif event.type == 'injury' %}🚑 {% elif event.type == 'forfeit' %}🚩 {% elif event.type == 'chance' %}🎯 {% elif event.type == 'tactic' %}🧠 {% endif %}
         {{ event.text }}
       </div>
       {% else %}

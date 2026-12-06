@@ -39,6 +39,7 @@ class TeamWeeklyOffer(db.Model):
     offer_attacco = db.Column(db.Float, nullable=False)
     offer_resistenza = db.Column(db.Float, nullable=False)
     offer_avg = db.Column(db.Float, nullable=False)
+    offer_potential = db.Column(db.Float, nullable=True)   # giovane talento (nascosto)
     is_scouted = db.Column(db.Boolean, default=False)
     purchased = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -121,6 +122,7 @@ class TeamFormation(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     team_id = db.Column(db.Integer, db.ForeignKey('teams.id'), unique=True, nullable=False)
     engagement = db.Column(db.String(20), default='normale')
+    tactic = db.Column(db.String(20), default='equilibrato')  # vedi parametri.TACTICS
     # Raw player IDs — no FK constraints to avoid cascade complexity
     goalkeeper_id   = db.Column(db.Integer, nullable=True)
     defender_ids_json = db.Column(db.Text, default='[]')   # JSON list[int]
@@ -168,34 +170,27 @@ class TeamFormation(db.Model):
     def compute_strength(self, players_by_id):
         """
         players_by_id: dict {player_id: Player}.
-        Returns {'porta', 'difesa', 'attacco', 'total', 'mod', 'engagement'}.
+        Returns {'porta', 'difesa', 'attacco', 'total', 'mod', 'engagement',
+        'tactic', 'chemistry'} using the SAME formula as the match engine
+        (freshness factor + chemistry bonus), so the preview is accurate.
         """
+        from app.utils.match_engine import player_to_dict, compute_strength, chemistry_bonus
         gk = players_by_id.get(self.goalkeeper_id)
-        defenders = [players_by_id[i] for i in self.defender_ids if i in players_by_id]
-        attackers = [players_by_id[i] for i in self.attacker_ids if i in players_by_id]
-
-        starters = ([gk] if gk else []) + defenders + attackers
-
-        # Porta
-        porta = gk.porta if gk else 2.0
-
-        # Difesa: defenders' difesa + 50% from every other starter's difesa
-        others_for_def = [p for p in starters if p not in defenders]
-        difesa = sum(p.difesa for p in defenders) + 0.5 * sum(p.difesa for p in others_for_def)
-
-        # Attacco: attackers' attacco + 50% from every other starter's attacco
-        others_for_att = [p for p in starters if p not in attackers]
-        attacco = sum(p.attacco for p in attackers) + 0.5 * sum(p.attacco for p in others_for_att)
-
-        # Engagement no longer scales raw strength; its effects (goals, injuries,
-        # freshness) are applied per turn in the match engine.
+        lineup = {
+            'goalkeeper': player_to_dict(gk) if gk else None,
+            'defenders': [player_to_dict(players_by_id[i]) for i in self.defender_ids if i in players_by_id],
+            'attackers': [player_to_dict(players_by_id[i]) for i in self.attacker_ids if i in players_by_id],
+        }
+        st = compute_strength(lineup)
         return {
-            'porta':   round(porta, 2),
-            'difesa':  round(difesa, 2),
-            'attacco': round(attacco, 2),
-            'total':   round(porta + difesa + attacco, 2),
+            'porta':   st['porta'],
+            'difesa':  st['difesa'],
+            'attacco': st['attacco'],
+            'total':   round(st['porta'] + st['difesa'] + st['attacco'], 2),
             'mod':     1.0,
             'engagement': self.engagement,
+            'tactic': self.tactic or 'equilibrato',
+            'chemistry': round(chemistry_bonus(lineup) * 100),
         }
 
 
