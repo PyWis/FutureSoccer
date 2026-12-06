@@ -12,6 +12,8 @@ from app.utils.gameclock import (format_game_date, get_game_weekday, is_training
 from app.utils.validators import valid_hex_color
 from app.utils import ledger
 from app.utils import social
+from app.parametri import TACTICS
+from app.services.wellness import _process_team_freshness  # noqa: F401  (re-export)
 
 game_bp = Blueprint('game', __name__)
 
@@ -38,49 +40,34 @@ FACILITY_EFFECTS = {
     'ground':   'Riduce il rischio infortuni in partita (-0.1% per stella)',
 }
 # Index = star level (0 = unbuilt). Upgrade cost = FACILITY_PRICES[n+1] - FACILITY_PRICES[n]
-FACILITY_PRICES = [0, 1_000_000, 3_000_000, 5_000_000, 10_000_000, 25_000_000]
+from app.parametri import FACILITY_PRICES  # noqa: E402
 
 
 @game_bp.route('/dashboard')
 @login_required
 def dashboard():
-    from app.routes.events import _process_sponsor_payments, _process_stadium_degradation
+    from app.services.economy import _process_sponsor_payments, _process_stadium_degradation
     if current_user.team:
         _process_sponsor_payments(current_user.team)
         _process_stadium_degradation(current_user.team)
     team = current_user.team
     weekday = get_game_weekday()
     champ = None
+    onboarding = None
     if team:
         from app.utils.championship_engine import get_team_championship_summary
         champ = get_team_championship_summary(team)
+        if not current_user.onboarding_dismissed:
+            from app.services.onboarding import onboarding_steps
+            onboarding = onboarding_steps(team)
     return render_template('game/dashboard.html',
+                           onboarding=onboarding,
                            team=team,
                            game_date=format_game_date(),
                            weekday=weekday,
                            is_training=is_training_day(),
                            is_sponsor=is_sponsor_day(),
                            champ=champ)
-
-
-def _process_team_freshness(team):
-    """Add daily recovery (+0.3/day, cap 10) for all players based on days elapsed.
-
-    During an active summer retreat (ritiro) freshness is frozen: players stay
-    at 0 / negative until the retreat ends. We still advance last_freshness_day
-    so recovery doesn't retroactively catch up once the retreat is over."""
-    current_day = get_game_day_number()
-    ritiro_active = team.ritiro_end_day > 0
-    changed = False
-    for player in team.players.all():
-        days = max(0, current_day - player.last_freshness_day)
-        if days > 0:
-            if not ritiro_active:
-                player.freshness = min(10.0, round(player.freshness + days * 0.3, 1))
-            player.last_freshness_day = current_day
-            changed = True
-    if changed:
-        db.session.commit()
 
 
 @game_bp.route('/create-team', methods=['GET', 'POST'])
@@ -116,7 +103,7 @@ def create_team():
         # Teams registering in August start in a paid SSS retreat.
         gd = get_game_date()
         if gd.month == 8:
-            from app.routes.events import RITIRO_BASE_COST
+            from app.services.constants import RITIRO_BASE_COST
             ledger.record(team, -RITIRO_BASE_COST, ledger.CAT_RETREAT,
                           'Iscrizione ad agosto: ritiro SSS')
             for p in team.players.all():
@@ -200,7 +187,7 @@ def stadium():
     if not current_user.team:
         return redirect(url_for('game.create_team'))
     team = current_user.team
-    from app.routes.events import _process_stadium_degradation
+    from app.services.economy import _process_stadium_degradation
     _process_stadium_degradation(team)
     return render_template('game/stadium.html',
                            team=team,
@@ -271,6 +258,9 @@ def formation():
         engagement = request.form.get('engagement', 'normale')
         if engagement not in dict([(e[0], e) for e in ENGAGEMENT_OPTIONS]):
             engagement = 'normale'
+        tactic = request.form.get('tactic', form_obj.tactic or 'equilibrato')
+        if tactic not in TACTICS:
+            tactic = 'equilibrato'
 
         goalkeeper_id = None
         defender_ids = []
@@ -311,6 +301,7 @@ def formation():
                 flash(e, 'danger')
         else:
             form_obj.engagement = engagement
+            form_obj.tactic = tactic
             form_obj.goalkeeper_id = goalkeeper_id
             form_obj.defender_ids_json = json.dumps(defender_ids)
             form_obj.attacker_ids_json = json.dumps(attacker_ids)
@@ -329,6 +320,7 @@ def formation():
                            current_roles=current_roles,
                            strength=strength,
                            engagement_options=ENGAGEMENT_OPTIONS,
+                           tactic_options=TACTICS,
                            sort_by=sort_by)
 
 
@@ -590,6 +582,26 @@ def social_effect(key, action):
 
     flash('Azione non valida.', 'danger')
     return redirect(url_for('game.social_page'))
+
+
+@game_bp.route('/onboarding/dismiss', methods=['POST'])
+@login_required
+def onboarding_dismiss():
+    current_user.onboarding_dismissed = True
+    db.session.commit()
+    flash('Checklist nascosta. La trovi sempre nella Guida.', 'info')
+    return redirect(url_for('game.dashboard'))
+
+
+@game_bp.route('/guida')
+@login_required
+def guide():
+    from app import parametri as P
+    onboarding = None
+    if current_user.team:
+        from app.services.onboarding import onboarding_steps
+        onboarding = onboarding_steps(current_user.team)
+    return render_template('game/guide.html', P=P, onboarding=onboarding)
 
 
 @game_bp.route('/profile', methods=['GET', 'POST'])

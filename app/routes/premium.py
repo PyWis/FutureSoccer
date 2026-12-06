@@ -296,6 +296,14 @@ def freshness_boost():
     if redir:
         return redir
     team = current_user.team
+    # Fair play: la freschezza pesa sulla forza in campo, quindi il boost a
+    # pagamento non è usabile nei match day (niente vantaggi comprati a ridosso
+    # di una partita PvP).
+    from app.utils.gameclock import get_game_weekday
+    from app.parametri import MATCH_WEEKDAYS
+    if get_game_weekday() in MATCH_WEEKDAYS:
+        flash('⚖️ Fair play: il boost freschezza non è disponibile nei match day (mercoledì e domenica).', 'warning')
+        return redirect(url_for('premium.store'))
     if not gold.spend(current_user, GOLD_FRESHNESS_COST, 'Boost freschezza'):
         flash(f'Gold insufficiente (serve {GOLD_FRESHNESS_COST}).', 'danger')
         return redirect(url_for('premium.store'))

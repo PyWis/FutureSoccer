@@ -95,3 +95,26 @@ def send_password_reset_email(user_email: str, username: str, token: str, base_u
     </div>
     """
     return _send(user_email, username, "🔐 Reset Password FutureSoccer", html)
+
+
+def send_notification_email(user_email: str, username: str, text: str, link_url: str = None) -> bool:
+    """Generic game-event e-mail (match day, aste, sponsor)."""
+    username = escape(username)
+    text = escape(text)
+    button = ''
+    if link_url:
+        button = f"""
+      <div style="text-align:center;margin:30px 0;">
+        <a href="{escape(link_url)}" style="background:linear-gradient(135deg,#00f5ff,#7b2fff);color:#fff;padding:12px 28px;border-radius:8px;text-decoration:none;font-weight:bold;letter-spacing:1px;">
+          APRI FUTURESOCCER
+        </a>
+      </div>"""
+    html = f"""
+    <div style="font-family:Arial,sans-serif;background:#0a0a1a;color:#e0e0e0;padding:40px;border-radius:12px;max-width:600px;margin:auto;">
+      <h1 style="color:#00f5ff;font-size:1.6rem;letter-spacing:3px;text-align:center;">⚽ FUTURE<span style="color:#7b2fff">SOCCER</span></h1>
+      <p>Ciao {username},</p>
+      <p style="font-size:1.05rem;">{text}</p>{button}
+      <p style="color:#888;font-size:0.75rem;">Puoi disattivare queste email dal tuo profilo.</p>
+    </div>
+    """
+    return _send(user_email, username, f"⚽ FutureSoccer — {text[:60]}", html)

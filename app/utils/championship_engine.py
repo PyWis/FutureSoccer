@@ -11,6 +11,7 @@ difficulty rises as you climb.
 import random
 
 from app import db
+from app.parametri import TACTICS
 from app.utils.league_engine import _berger_rounds  # reuse round-robin builder
 
 # ── Constants ────────────────────────────────────────────────────────────────
@@ -76,6 +77,7 @@ def _build_bot_formation(team_id, players):
     db.session.add(TeamFormation(
         team_id=team_id,
         engagement='normale',
+        tactic=random.choice(list(TACTICS)),
         goalkeeper_id=gk.id,
         defender_ids_json=json.dumps([p.id for p in defenders]),
         attacker_ids_json=json.dumps([p.id for p in attackers]),

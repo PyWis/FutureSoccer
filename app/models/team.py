@@ -117,6 +117,11 @@ class Team(db.Model):
         return f'<Team {self.name}>'
 
 
+def potential_to_stars(potential):
+    """5.5→1★ … 9.0→5★ (rough hint, never the exact value)."""
+    return max(1, min(5, int((potential - 5.5) / 0.7) + 1))
+
+
 class Player(db.Model):
     __tablename__ = 'players'
 
@@ -130,6 +135,9 @@ class Player(db.Model):
     difesa = db.Column(db.Float, default=3.0)
     attacco = db.Column(db.Float, default=3.0)
     resistenza = db.Column(db.Float, default=3.0)
+
+    # Giovani talenti: tetto nascosto della media skill (None = giocatore normale)
+    potential = db.Column(db.Float, nullable=True)
 
     is_free_agent = db.Column(db.Boolean, default=True)
     is_hof = db.Column(db.Boolean, default=False)        # in Hall of Fame
@@ -154,6 +162,20 @@ class Player(db.Model):
     @property
     def avg_skill(self):
         return round((self.porta + self.difesa + self.attacco + self.resistenza) / 4, 2)
+
+    @property
+    def is_growing_talent(self):
+        """True while the hidden potential still boosts training."""
+        from app.parametri import TALENT_MAX_AGE
+        return (self.potential is not None and (self.age or 0) <= TALENT_MAX_AGE
+                and self.avg_skill < self.potential)
+
+    @property
+    def potential_stars(self):
+        """Coarse 1–5 star hint of the hidden potential (used by scouting)."""
+        if self.potential is None:
+            return 0
+        return potential_to_stars(self.potential)
 
     @property
     def type_icon(self):

@@ -49,7 +49,9 @@
       <tbody>
         {% for p in players %}
         <tr>
-          <td><div style="font-weight:700;">{{ p.name }}</div></td>
+          <td><div style="font-weight:700;">{{ p.name }}
+            {% if p.is_growing_talent %}<span class="badge badge-green" style="font-size:.6rem;" title="Giovane talento: si allena molto meglio finché cresce">🌱 TALENTO</span>{% endif %}
+          </div></td>
           <td><span class="badge {{ p.type_badge }}">{{ p.type_icon }} {{ p.type|upper }}</span></td>
           <td>{{ p.age }}</td>
           <td>

@@ -1,4 +1,5 @@
 import random
+from app import parametri as P
 from app.utils.names import random_player_name, random_sponsor_name
 
 # 70% uomo, 15% donna, 15% cyber
@@ -41,8 +42,36 @@ def generate_new_team_player(team_id):
     )
 
 
+def roll_talent_potential():
+    return round(random.uniform(*P.TALENT_POTENTIAL_RANGE), 2)
+
+
+def generate_talent_data():
+    """A young talent: low current skills, high hidden potential."""
+    ptype = _random_type()
+    avg = random.uniform(*P.TALENT_START_AVG)
+    skills = _generate_skills(avg, max_val=avg + 1.0)
+    return {
+        'name': random_player_name(ptype),
+        'type': ptype,
+        'age': random.randint(*P.TALENT_AGE_RANGE),
+        'porta': skills[0],
+        'difesa': skills[1],
+        'attacco': skills[2],
+        'resistenza': skills[3],
+        'avg': round(sum(skills) / 4, 2),
+        'potential': roll_talent_potential(),
+    }
+
+
 def generate_market_offer_data(scouted=False):
-    """Stats for a weekly market offer (not yet persisted as Player)."""
+    """Stats for a weekly market offer (not yet persisted as Player).
+    Sometimes the offer is a young talent with a hidden potential."""
+    chance = P.TALENT_OFFER_CHANCE_SCOUTED if scouted else P.TALENT_OFFER_CHANCE
+    if random.random() < chance:
+        data = generate_talent_data()
+        data['is_scouted'] = scouted
+        return data
     if not scouted:
         avg = 3.0
     else:
@@ -67,6 +96,7 @@ def generate_market_offer_data(scouted=False):
         'attacco': skills[2],
         'resistenza': skills[3],
         'avg': round(sum(skills) / 4, 2),
+        'potential': None,
         'is_scouted': scouted,
     }
 
@@ -76,6 +106,12 @@ def generate_gold_scout_player(team_id):
     25% 3.0-3.5 · 25% 3.5-4.0 · 20% 4.0-4.5 · 15% 4.5-5.0 · 10% 5.0-5.5 · 5% 5.5-6.0."""
     from app.models.team import Player
     from app.utils.social import roll_carisma
+    if random.random() < P.TALENT_GOLD_SCOUT_CHANCE:
+        d = generate_talent_data()
+        return Player(name=d['name'], type=d['type'], age=d['age'], porta=d['porta'],
+                      difesa=d['difesa'], attacco=d['attacco'], resistenza=d['resistenza'],
+                      potential=d['potential'], carisma=roll_carisma(d['type']),
+                      is_free_agent=False, team_id=team_id)
     bands = [(3.0, 3.5, 25), (3.5, 4.0, 25), (4.0, 4.5, 20),
              (4.5, 5.0, 15), (5.0, 5.5, 10), (5.5, 6.0, 5)]
     lo, hi = random.choices([(b[0], b[1]) for b in bands],

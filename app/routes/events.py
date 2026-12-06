@@ -1,45 +1,35 @@
 import random
 import random as _random
-from flask import Blueprint, render_template, redirect, url_for, flash, request, has_request_context
+from flask import Blueprint, render_template, redirect, url_for, flash, request
 from flask_login import login_required, current_user
-from sqlalchemy import or_, and_
 from app import db
-
-
-def notify(message, category='info'):
-    """Flash a message only when inside a request context.
-
-    Event processors run both during web requests (where the manager should
-    see the message) and from the background scheduler (where there is no
-    session to flash into). This keeps them safe in both contexts.
-    """
-    if has_request_context():
-        flash(message, category)
-from app.models.team import Team, Player
+from app.models.team import Player
 from app.models.game import TeamWeeklyOffer, TrainingRecord, SponsorOffer, ActiveSponsor, FreeAgentListing, FreeAgentBid, Loan, Investment
 from app.utils.gameclock import (
     get_game_week_id, get_game_weekday, get_game_day_number,
-    format_game_date, is_training_day, is_sponsor_day, get_game_month_id,
+    format_game_date, is_training_day, is_sponsor_day,
     get_prev_game_week_id, get_next_game_week_id, get_training_session_day,
     get_game_date,
 )
 from app.utils.generators import (
-    generate_market_offer_data, generate_sponsor_offer_data, generate_gold_scout_player,
+    generate_market_offer_data, generate_sponsor_offer_data,
 )
-from app.utils import ledger, gold
+from app.utils import ledger
+from app.services.constants import (
+    MAX_ROSTER, SKILLS, SKILL_LABELS, MAX_SECONDARY, MAX_PHYSIO, MAX_HEALTH, MAX_CYBER,
+    WELLNESS_PURCHASE_WEEKDAYS, LOAN_TIERS, MAX_LOANS, BOND_TYPES, MAX_INVESTMENTS,
+    HOF_MAX, HOF_MIN_AGE, RITIRO_OPTIONS, RITIRO_BASE_COST,  # noqa: F401 (RITIRO_BASE_COST used by game.py)
+)
+# Event processors live in app/services (shared with the scheduler).
+from app.services.economy import (
+    _process_scouting_payment, _process_sponsor_payments, _process_loan_payments, _process_investments,
+)
+from app.services.market import _listing_current_price, _process_free_agent_auctions
+from app.services.wellness import _process_wellness, _process_annual_events, _process_team_freshness
 
 events_bp = Blueprint('events', __name__)
 
-MAX_ROSTER = 12
-SKILLS = ['porta', 'difesa', 'attacco', 'resistenza']
-SKILL_LABELS = {'porta': 'Porta', 'difesa': 'Difesa', 'attacco': 'Attacco', 'resistenza': 'Resistenza'}
-MAX_SECONDARY = 2
-_FACILITY_ATTRS = ['facility_training', 'facility_stream', 'facility_locker', 'facility_ground']
 
-MAX_PHYSIO = 20
-MAX_HEALTH = 5
-MAX_CYBER  = 5
-WELLNESS_PURCHASE_WEEKDAYS = (2, 3, 4, 5, 6)  # Wed–Sun
 
 _SHOE_SPONSOR_NAMES = [
     'HyperStride Technologies', 'NeoFoot Labs', 'KinetiX Sport', 'VelocityGear',
@@ -47,45 +37,6 @@ _SHOE_SPONSOR_NAMES = [
     'PulseTrack Athletics', 'OmegaBoot Tech', 'SkyFoot Dynamics', 'XcelRun Industries',
     'ApexCleat Solutions', 'SwiftTread Group', 'EliteStride Partners',
 ]
-
-LOAN_TIERS = {
-    'green':  {'multiplier': 1_000_000, 'rate': 0.01, 'label': 'Green',  'color': 'var(--success)'},
-    'yellow': {'multiplier': 2_000_000, 'rate': 0.03, 'label': 'Yellow', 'color': '#ffc800'},
-    'red':    {'multiplier': 5_000_000, 'rate': 0.09, 'label': 'Red',    'color': 'var(--danger)'},
-    'black':  {'multiplier':10_000_000, 'rate': 0.20, 'label': 'Black',  'color': '#888'},
-}
-MAX_LOANS = 3
-FEDERATION_TARGET = 2_000_000   # bring budget up to this when emergency loan fires
-
-import random as _random
-BOND_TYPES = {
-    'white': {
-        'label': 'White', 'color': '#d0d0d0',
-        'cost': 10_000_000, 'payout': 10_100_000, 'weeks': 10,
-        'max_count': 10, 'degrade_chance': 0, 'degrade_to': None,
-    },
-    'green': {
-        'label': 'Green', 'color': 'var(--success)',
-        'cost': 25_000_000, 'payout': 25_500_000, 'weeks': 25,
-        'max_count': 10, 'degrade_chance': 0, 'degrade_to': None,
-    },
-    'yellow': {
-        'label': 'Yellow', 'color': '#ffc800',
-        'cost': 50_000_000, 'payout': 55_000_000, 'weeks': 50,
-        'max_count': 10, 'degrade_chance': 0.01, 'degrade_to': 'green',
-    },
-    'red': {
-        'label': 'Red', 'color': 'var(--danger)',
-        'cost': 50_000_000, 'payout': 60_000_000, 'weeks': 50,
-        'max_count': 10, 'degrade_chance': 0.05, 'degrade_to': 'green',
-    },
-    'black': {
-        'label': 'Black', 'color': '#999',
-        'cost': 100_000_000, 'payout': 150_000_000, 'weeks': 50,
-        'max_count': 5, 'degrade_chance': 0.25, 'degrade_to': 'white',
-    },
-}
-MAX_INVESTMENTS = 20
 
 
 def _require_team():
@@ -95,237 +46,24 @@ def _require_team():
     return None
 
 
-def _process_scouting_payment(team):
-    """Every new week (on first market visit), charge 1M€ if recurring scouting is enabled."""
-    if not team.scouting_enabled:
-        return
-    current_week = get_game_week_id()
-    # paid_week_id is already set to current week or next week — only charge when a new week has arrived
-    if team.scouting_paid_week_id >= current_week:
-        return
-    cost = 1_000_000
-    if team.budget >= cost:
-        ledger.record(team, -cost, ledger.CAT_SCOUTING, 'Scouting avanzato settimanale')
-        team.scouting_paid_week_id = current_week
-        db.session.commit()
-        notify('💰 Scouting avanzato: €1.000.000 addebitati per questa settimana.', 'info')
-    else:
-        team.scouting_enabled = False
-        db.session.commit()
-        notify('⚠️ Scouting avanzato disattivato: budget insufficiente per il pagamento settimanale.', 'warning')
 
 
-def _process_sponsor_payments(team):
-    """Credit unpaid sponsor weeks to team budget."""
-    current_week = get_game_week_id()
-    sponsors = ActiveSponsor.query.filter_by(team_id=team.id).all()
-    paid_any = False
-    for sp in sponsors:
-        if sp.remaining_weeks <= 0:
-            db.session.delete(sp)
-            paid_any = True
-            continue
-        weeks_due = max(0, current_week - sp.last_paid_week_id)
-        if weeks_due > 0:
-            to_pay = min(weeks_due, sp.remaining_weeks)
-            rate = sp.weekly_amount if sp.type in ('main', 'gold', 'stadium') else sp.weekly_amount * 0.3
-            ledger.record(team, rate * to_pay, ledger.CAT_SPONSOR,
-                          f'{sp.sponsor_name} ({to_pay} sett.)')
-            sp.remaining_weeks -= to_pay
-            sp.last_paid_week_id = current_week
-            paid_any = True
-            if sp.remaining_weeks <= 0:
-                db.session.delete(sp)
-    if paid_any:
-        db.session.commit()
 
 
-def _process_stadium_degradation(team):
-    """On first visit of a new game month, randomly reduce 2 facilities by 1 star.
-
-    Uno Sponsor Stadio attivo blocca la manutenzione (nessuna degradazione)."""
-    current_month = get_game_month_id()
-    if team.last_degraded_month >= current_month:
-        return
-    if ActiveSponsor.query.filter_by(team_id=team.id, type='stadium').first():
-        team.last_degraded_month = current_month
-        db.session.commit()
-        return
-    eligible = [f for f in _FACILITY_ATTRS if getattr(team, f) > 0]
-    if eligible:
-        for f in random.sample(eligible, min(2, len(eligible))):
-            setattr(team, f, getattr(team, f) - 1)
-    team.last_degraded_month = current_month
-    db.session.commit()
 
 
-def _process_loan_payments(team):
-    """Deduct all overdue weekly loan installments (catches up missed weeks)."""
-    current_week = get_game_week_id()
-    active_loans = Loan.query.filter_by(team_id=team.id, is_active=True).all()
-    paid_any = False
-    for loan in active_loans:
-        weeks_overdue = current_week - loan.last_paid_week_id
-        if weeks_overdue <= 0:
-            continue
-        # Cap to remaining installments
-        remaining = loan.weeks_total - loan.weeks_paid
-        installments_due = min(weeks_overdue, remaining)
-        ledger.record(team, -loan.weekly_payment * installments_due, ledger.CAT_LOAN_PAY,
-                      f'Rata prestito {loan.loan_type} ×{installments_due}')
-        loan.weeks_paid += installments_due
-        loan.last_paid_week_id = current_week
-        if loan.weeks_paid >= loan.weeks_total:
-            loan.is_active = False
-        paid_any = True
-    if paid_any:
-        db.session.commit()
-    # Emergency federation loan if budget went negative
-    _check_federation_loan(team)
 
 
-def _check_federation_loan(team):
-    """If budget < 0, auto-issue a federation emergency loan to bring to +2M.
-    Tracks consecutive weeks with federation help; at 25 weeks triggers a donation + skill penalty."""
-    if team.budget >= 0:
-        # Team healthy: reset streak
-        if team.federation_loan_streak > 0:
-            team.federation_loan_streak = 0
-            db.session.commit()
-        return
-    existing = Loan.query.filter_by(team_id=team.id, loan_type='federation', is_active=True).first()
-    if existing:
-        return
-    amount = FEDERATION_TARGET - team.budget
-    interest = round(amount * 0.01, 2)
-    total_due = round(amount + interest, 2)
-    loan = Loan(
-        team_id=team.id,
-        loan_type='federation',
-        principal=amount,
-        total_due=total_due,
-        weekly_payment=total_due,
-        weeks_total=1,
-        weeks_paid=0,
-        last_paid_week_id=get_game_week_id(),
-    )
-    ledger.record(team, amount, ledger.CAT_FEDERATION, 'Aiuto dalla Federazione')
-    team.federation_loan_streak += 1
-    db.session.add(loan)
-
-    if team.federation_loan_streak >= 25:
-        # Federazione dona 50M ma i giocatori devono fare la "lunga promozione"
-        ledger.record(team, 50_000_000, ledger.CAT_FEDERATION, 'Donazione federale (Lunga Promozione)')
-        team.federation_loan_streak = 0
-        for player in team.players.all():
-            player.porta       = round(player.porta       * 0.5, 2)
-            player.difesa      = round(player.difesa      * 0.5, 2)
-            player.attacco     = round(player.attacco     * 0.5, 2)
-            player.resistenza  = round(player.resistenza  * 0.5, 2)
-        db.session.commit()
-        notify('🏛️ La Federazione ha donato €50M — ma la "Lunga Promozione" ha dimezzato tutte le skill dei giocatori.', 'warning')
-    else:
-        db.session.commit()
-        streak_left = 25 - team.federation_loan_streak
-        notify(
-            f'🚨 Aiuto dalla Federazione attivato: €{amount/1_000_000:.2f}M '
-            f'(+1% = €{total_due/1_000_000:.2f}M da restituire). '
-            f'Crisi finanziaria: settimana {team.federation_loan_streak}/25 '
-            f'(mancano {streak_left} alla donazione federale).',
-            'warning'
-        )
 
 
-def _process_investments(team):
-    """Pay out matured investments."""
-    current_week = get_game_week_id()
-    matured = Investment.query.filter_by(team_id=team.id, is_active=True).filter(
-        Investment.game_week_id_maturity <= current_week
-    ).all()
-    for inv in matured:
-        ledger.record(team, inv.payout, ledger.CAT_BOND,
-                      f'Cedola {BOND_TYPES[inv.bond_type]["label"]} maturata')
-        inv.is_active = False
-        notify(
-            f'📈 Cedola {BOND_TYPES[inv.bond_type]["label"]} maturata! '
-            f'+€{inv.payout/1_000_000:.2f}M accreditati.',
-            'success'
-        )
-    if matured:
-        db.session.commit()
 
 
-def _grant_free_white_bond(team):
-    """Create a free White bond (cost 0) that matures normally via investments."""
-    bt = BOND_TYPES['white']
-    current_week = get_game_week_id()
-    inv = Investment(
-        team_id=team.id, bond_type='white', original_type='white', degraded=False,
-        cost=0.0, payout=bt['payout'], weeks_total=bt['weeks'],
-        game_week_id_bought=current_week, game_week_id_maturity=current_week + bt['weeks'],
-    )
-    db.session.add(inv)
 
 
-def _process_social_affordability(team):
-    """If available influence is negative, deactivate the most expensive effect(s)."""
-    from app.utils import social
-    removed = social.enforce_affordability(team, get_game_day_number())
-    if removed:
-        db.session.commit()
-        labels = ', '.join(social.SOCIAL_EFFECTS[k]['label'] for k in removed)
-        notify(f'🥂 Influenza insufficiente: disattivati gli effetti più costosi ({labels}).', 'warning')
 
 
-def _process_social_weekly(team):
-    """On a new game week (Monday), drain 0.5 freshness per open channel.
-    Skipped during a ritiro, when freshness is frozen."""
-    if team.ritiro_end_day > 0:
-        return
-    current_week = get_game_week_id()
-    if team.social_last_week_id == current_week:
-        return
-    from app.utils.social import channel_count, CHANNEL_FRESHNESS_COST
-    for p in team.players.all():
-        n = channel_count(p)
-        if n > 0:
-            p.freshness = round(p.freshness - CHANNEL_FRESHNESS_COST * n, 2)
-    team.social_last_week_id = current_week
-    db.session.commit()
 
 
-def _process_social_monthly(team):
-    """On the 1st of a new game month, apply active social effects' monthly bonuses."""
-    current_month = get_game_month_id()
-    if team.social_last_month_id >= current_month:
-        return
-    from app.utils import social
-    state = social.compute_state(team)
-    mult = state['multiplier']
-    granted = []
-    for key in state['active']:
-        if not state['applies'][key]:
-            continue
-        spec = social.SOCIAL_EFFECTS[key]
-        if spec.get('doubler'):
-            continue  # doublers have no direct bonus
-        if spec['monthly_money']:
-            amount = spec['monthly_money'] * mult
-            ledger.record(team, amount, ledger.CAT_SOCIAL, f"{spec['label']} (mensile)")
-            granted.append(f"+€{amount/1_000_000:.1f}M")
-        if spec['monthly_resistenza']:
-            bump = spec['monthly_resistenza'] * mult
-            for p in team.players.all():
-                p.resistenza = min(10.0, round(p.resistenza + bump, 2))
-            granted.append(f"+{bump} resistenza")
-        if spec['monthly_white_bond']:
-            for _ in range(mult):
-                _grant_free_white_bond(team)
-            granted.append(f"cedola White ×{mult}" if mult > 1 else "cedola White")
-    team.social_last_month_id = current_month
-    db.session.commit()
-    if granted:
-        notify('🥂 Bonus social mensili: ' + ', '.join(granted) + '.', 'success')
 
 
 # ─── MARKET ────────────────────────────────────────────────────────────────────
@@ -362,6 +100,7 @@ def market():
             offer_attacco=data['attacco'],
             offer_resistenza=data['resistenza'],
             offer_avg=data['avg'],
+            offer_potential=data.get('potential'),
             is_scouted=scouting_active,
             purchased=False,
         )
@@ -417,6 +156,7 @@ def market_buy():
         difesa=offer.offer_difesa,
         attacco=offer.offer_attacco,
         resistenza=offer.offer_resistenza,
+        potential=offer.offer_potential,
         carisma=roll_carisma(offer.offer_type),
         is_free_agent=False,
         team_id=team.id,
@@ -498,7 +238,6 @@ def training():
     is_saturday_mode = saturday_slots > 0
     training_ok = regular_training or is_saturday_mode
 
-    from app.routes.game import _process_team_freshness
     _process_team_freshness(team)
 
     players = team.players.all()
@@ -566,18 +305,24 @@ def training():
             ledger.record(team, -total_cost, ledger.CAT_TRAINING, 'Sessione di allenamento')
         results = []
         is_saturday_post = is_saturday_mode and not regular_training
+        from app import parametri as PRM
         for p, skill1, skill2, prem in sessions:
+            talent = p.is_growing_talent
             if prem == 'p200k':
                 improved = random.choice([skill1, skill2])
                 delta = 0.2 if random.random() < 0.3 else 0.1
             else:
                 prob = 0.50 if prem == 'p50k' else 0.20
+                if talent:
+                    prob += PRM.TALENT_TRAINING_PROB_BONUS
                 if random.random() < prob:
                     improved = random.choice([skill1, skill2])
                     delta = 0.1
                 else:
                     improved = None
                     delta = 0.0
+            if talent and improved:
+                delta += PRM.TALENT_TRAINING_EXTRA_DELTA
 
             if improved and delta > 0:
                 current_val = getattr(p, improved)
@@ -907,78 +652,8 @@ def sponsor_upgrade(sponsor_id):
 
 # ─── FREE AGENTS ───────────────────────────────────────────────────────────────
 
-def _listing_current_price(listing, current_day):
-    days = max(0, current_day - listing.list_game_day)
-    periods = days // 7
-    price = listing.base_price * (0.7 ** periods)
-    return max(200_000, round(price, -3))
 
 
-def _process_free_agent_auctions():
-    """Resolve closed auction windows and listings that reached the 90-day expiry."""
-    current_day = get_game_day_number()
-    changed = False
-
-    # 1. Resolve listings whose auction window closed (7 days after the first
-    #    bid) OR that reached the 90-day expiry. At expiry the player always
-    #    leaves the market: if there are valid bids the highest one wins,
-    #    otherwise the listing simply expires (handled in the no-winner branch).
-    closed_listings = FreeAgentListing.query.filter(
-        FreeAgentListing.status == 'active',
-        or_(
-            and_(FreeAgentListing.bid_window_end != None,
-                 FreeAgentListing.bid_window_end < current_day),
-            FreeAgentListing.expires_game_day <= current_day,
-        ),
-    ).all()
-
-    for listing in closed_listings:
-        bids = FreeAgentBid.query.filter_by(listing_id=listing.id).order_by(
-            FreeAgentBid.amount.desc(), FreeAgentBid.bid_timestamp.asc()
-        ).all()
-
-        winner_bid = None
-        for bid in bids:
-            bidding_team = Team.query.get(bid.team_id)
-            if bidding_team and bidding_team.budget >= bid.amount:
-                winner_bid = bid
-                break
-
-        if winner_bid:
-            winner_team = Team.query.get(winner_bid.team_id)
-            ledger.record(winner_team, -winner_bid.amount, ledger.CAT_TRANSFER,
-                          f'Acquisto {listing.player_name}')
-            # Credit seller
-            days_listed = current_day - listing.list_game_day
-            seller_pct = 0.75 if days_listed <= 60 else 0.50
-            if listing.seller_team_id:
-                seller_team = Team.query.get(listing.seller_team_id)
-                if seller_team:
-                    ledger.record(seller_team, round(winner_bid.amount * seller_pct, -3),
-                                  ledger.CAT_TRANSFER, f'Vendita {listing.player_name}')
-            # Transfer player
-            if listing.player_id:
-                player = Player.query.get(listing.player_id)
-                if player:
-                    player.team_id = winner_team.id
-                    player.is_free_agent = False
-            listing.status = 'sold'
-            for bid in bids:
-                bid.status = 'won' if bid.id == winner_bid.id else 'lost'
-        else:
-            # No valid winner — expire and delete player
-            if listing.player_id:
-                player = Player.query.get(listing.player_id)
-                if player:
-                    db.session.delete(player)
-            listing.player_id = None
-            listing.status = 'expired'
-            for bid in bids:
-                bid.status = 'lost'
-        changed = True
-
-    if changed:
-        db.session.commit()
 
 
 @events_bp.route('/free-agents')
@@ -1260,248 +935,14 @@ def finance_borrow():
     return redirect(url_for('events.finance'))
 
 
-def _process_wellness(team):
-    """Grant weekly sessions from locker + active shoe upgrades."""
-    current_week = get_game_week_id()
-    if team.locker_last_grant_week_id >= current_week:
-        return  # already processed this week
-
-    granted_physio = 0
-    granted_health = 0
-
-    # Locker stars → physio sessions
-    granted_physio += team.facility_locker
-
-    # Soccer Pro: +3 physio/week while active
-    if team.soccer_pro_end_week_id > 0 and current_week < team.soccer_pro_end_week_id:
-        granted_physio += 3
-
-    # Soccer Future: +5 physio +1 health/week while active
-    if team.soccer_future_end_week_id > 0 and current_week < team.soccer_future_end_week_id:
-        granted_physio += 5
-        granted_health += 1
-        # One-time skill boost on first grant week
-        if not team.soccer_future_skill_boosted:
-            import random as _r
-            skills = ['porta', 'difesa', 'attacco', 'resistenza']
-            for player in team.players.all():
-                sk = _r.choice(skills)
-                setattr(player, sk, round(getattr(player, sk) + 0.1, 2))
-            team.soccer_future_skill_boosted = True
-
-    team.physio_sessions = min(MAX_PHYSIO, team.physio_sessions + granted_physio)
-    team.health_sessions = min(MAX_HEALTH, team.health_sessions + granted_health)
-    team.locker_last_grant_week_id = current_week
-    db.session.commit()
 
 
-HOF_MAX = 12
-HOF_MIN_AGE = 28
-HOF_MAX_AGE_HUMAN = 80
-HOF_MAX_AGE_CYBER = 99
-
-RITIRO_OPTIONS = {
-    'sss': {
-        'label': 'SSS: Stazione Spaziale Soccer',
-        'icon': '🚀',
-        'desc': 'Allenamento a gravità zero',
-        'effect': '+2.0 skill casuale per giocatore · freschezza finale → 10',
-        'freshness_end': 10.0,
-        'extra_cost': None,
-    },
-    'luna_mare': {
-        'label': 'Luna: Mare della Tranquillità',
-        'icon': '🌕',
-        'desc': 'Allenamento in superficie lunare',
-        'effect': '+0.5 tutte le skill per giocatore · freschezza finale → 10',
-        'freshness_end': 10.0,
-        'extra_cost': None,
-    },
-    'luna_dark': {
-        'label': 'Luna: Dark Side',
-        'icon': '🌑',
-        'desc': 'Lato oscuro della Luna',
-        'effect': 'Titolari top-11: +2.0 skill ruolo, fr→5 · Riserve: +0.5 tutte, fr→7 · Altri: fr→10',
-        'freshness_end': None,
-        'extra_cost': None,
-    },
-    'marte': {
-        'label': 'Marte: Mons Olimpo',
-        'icon': '🔴',
-        'desc': 'Allenamento sul vulcano più alto del sistema solare',
-        'effect': '+2.0 tutte le skill per giocatore · freschezza finale → 3',
-        'freshness_end': 3.0,
-        'extra_cost': 'Prestito Mons Olimpo: 50 rate × €4M (€200M totali)',
-    },
-    'giove': {
-        'label': 'Giove: Gravità Aumentata',
-        'icon': '🪐',
-        'desc': 'Gravità 2.5× — rischio estremo',
-        'effect': '80%: +5.0 skill · 20%: skill→0.5 · età+1 anno · freschezza→0',
-        'freshness_end': 0.0,
-        'extra_cost': 'Prestito Gravity: 100 rate × €10M (€1.000M totali)',
-    },
-}
-
-RITIRO_BASE_COST = 25_000_000
 
 
-def _apply_ritiro_end_effects(team):
-    """Apply type-specific skill bonuses and freshness at end of ritiro."""
-    players = list(team.players.all())
-    rtype = team.ritiro_type
-    current_week = get_game_week_id()
-
-    if rtype == 'sss':
-        for p in players:
-            sk = random.choice(SKILLS)
-            setattr(p, sk, round(getattr(p, sk) + 2.0, 2))
-            p.freshness = 10.0
-
-    elif rtype == 'luna_mare':
-        for p in players:
-            for sk in SKILLS:
-                setattr(p, sk, round(getattr(p, sk) + 0.5, 2))
-            p.freshness = 10.0
-
-    elif rtype == 'luna_dark':
-        by_skill = sorted(players, key=lambda x: x.avg_skill, reverse=True)
-        titolari_ids = {p.id for p in by_skill[:11]}
-        riserve_ids  = {p.id for p in by_skill[11:16]}
-        for p in players:
-            if p.id in titolari_ids:
-                role_sk = max(['porta', 'difesa', 'attacco'], key=lambda s: getattr(p, s))
-                setattr(p, role_sk, round(getattr(p, role_sk) + 2.0, 2))
-                p.freshness = 5.0
-            elif p.id in riserve_ids:
-                for sk in SKILLS:
-                    setattr(p, sk, round(getattr(p, sk) + 0.5, 2))
-                p.freshness = 7.0
-            else:
-                p.freshness = 10.0
-
-    elif rtype == 'marte':
-        for p in players:
-            for sk in SKILLS:
-                setattr(p, sk, round(getattr(p, sk) + 2.0, 2))
-            p.freshness = 3.0
-        # Mons Olimpo loan: 50 × 4M
-        loan = Loan(
-            team_id=team.id,
-            loan_type='mons_olimpo',
-            principal=200_000_000,
-            total_due=200_000_000,
-            weekly_payment=4_000_000,
-            weeks_total=50,
-            weeks_paid=0,
-            last_paid_week_id=current_week,
-        )
-        db.session.add(loan)
-
-    elif rtype == 'giove':
-        for p in players:
-            if random.random() < 0.8:
-                for sk in SKILLS:
-                    setattr(p, sk, round(getattr(p, sk) + 5.0, 2))
-            else:
-                for sk in SKILLS:
-                    setattr(p, sk, 0.5)
-            p.age += 1
-            p.freshness = 0.0
-        # Gravity loan: 100 × 10M
-        loan = Loan(
-            team_id=team.id,
-            loan_type='gravity',
-            principal=1_000_000_000,
-            total_due=1_000_000_000,
-            weekly_payment=10_000_000,
-            weeks_total=100,
-            weeks_paid=0,
-            last_paid_week_id=current_week,
-        )
-        db.session.add(loan)
-
-    # Cap all skills at 10.0 (common end effect) and re-anchor freshness recovery
-    # to today so the frozen retreat days aren't recovered retroactively.
-    end_day = get_game_day_number()
-    for p in players:
-        for sk in SKILLS:
-            if getattr(p, sk) > 10.0:
-                setattr(p, sk, 10.0)
-        p.last_freshness_day = end_day
-
-    db.session.commit()
-    notify(f'🏕️ Ritiro completato! ({RITIRO_OPTIONS[rtype]["label"]}) — effetti applicati a tutti i giocatori.', 'success')
 
 
-def _process_annual_events(team):
-    """Jan 1: age increment. Aug 1: retirements. Ongoing: ritiro end effects & penalty."""
-    gd = get_game_date()
-    current_year = gd.year
-    current_month = gd.month
-    current_day = get_game_day_number()
 
-    # ── Ritiro end effects (any time, triggered by day counter) ───────────────
-    if team.ritiro_end_day > 0 and current_day >= team.ritiro_end_day:
-        _apply_ritiro_end_effects(team)
-        team.ritiro_end_day = -1
-        db.session.commit()
 
-    # ── Non-ritiro penalty (September+, no ritiro this year) ──────────────────
-    if current_month >= 9 and current_year > team.ritiro_year:
-        players = list(team.players.all())
-        for p in players:
-            for sk in SKILLS:
-                setattr(p, sk, round(getattr(p, sk) * 0.8, 2))
-        team.ritiro_year = current_year
-        db.session.commit()
-        notify('📉 La squadra non è andata in ritiro estivo — tutte le skill −20%.', 'danger')
-
-    # ── January: age increment (squad + HoF) ──────────────────────────────────
-    if current_year > team.last_age_year:
-        squad = list(team.players.all())
-        hof = list(team.hof_players.all())
-        hof_removed = []
-        for p in squad:
-            p.age += 1
-        for p in hof:
-            p.age += 1
-            limit = HOF_MAX_AGE_CYBER if p.type == 'cyber' else HOF_MAX_AGE_HUMAN
-            if p.age >= limit:
-                hof_removed.append(p.name)
-                db.session.delete(p)
-        team.last_age_year = current_year
-        db.session.commit()
-        if hof_removed:
-            notify(f'⚰️ Hall of Fame: {", ".join(hof_removed)} rimoss{"i" if len(hof_removed)>1 else "o"} (età massima raggiunta).', 'info')
-
-    # ── August: retirement events (squad only, not cyber) ────────────────────
-    if current_year > team.last_retire_year and current_month >= 8:
-        squad = list(team.players.all())
-        released, skill_loss, removed = [], [], []
-        for p in squad:
-            if p.type == 'cyber':
-                continue
-            if p.age >= 35:
-                removed.append(p.name)
-                db.session.delete(p)
-                continue
-            if p.age >= 32:
-                for sk in SKILLS:
-                    setattr(p, sk, round(getattr(p, sk) * 0.7, 2))
-                skill_loss.append(p.name)
-            if p.age >= 30 and random.random() < 0.5:
-                p.team_id = None
-                p.is_free_agent = True
-                released.append(p.name)
-        team.last_retire_year = current_year
-        db.session.commit()
-        if removed:
-            notify(f'🏁 Ritirati (35+): {", ".join(removed)}.', 'warning')
-        if skill_loss:
-            notify(f'📉 Calo skill 30% (32+): {", ".join(skill_loss)}.', 'warning')
-        if released:
-            notify(f'👋 Svincolati (30+): {", ".join(released)}.', 'info')
 
 
 # ─── WELLNESS ──────────────────────────────────────────────────────────────────
@@ -2021,107 +1462,8 @@ def hof_remove():
     return redirect(url_for('events.hall_of_fame'))
 
 
-def _process_gold_features(team):
-    """Pass di Natale + fatturazione mensile (in Gold) delle feature premium ricorrenti.
-
-    Tutto è idempotente per mese di gioco. La valuta Gold è del manager (User)."""
-    manager = team.manager
-    if manager is None:
-        return
-    changed = False
-
-    # PASS NATALE: 2 Gold gratuiti al primo 25 dicembre di gioco di ogni anno
-    gd = get_game_date()
-    if gd.month == 12 and gd.day >= 25 and (team.xmas_pass_last_year or 0) < gd.year:
-        from app.utils.gold import PASS_NATALE_GOLD
-        gold.grant(manager, PASS_NATALE_GOLD, 'Pass Natale')
-        team.xmas_pass_last_year = gd.year
-        changed = True
-        notify(f'🎄 Pass Natale: +{PASS_NATALE_GOLD} Gold gratuiti!', 'success')
-
-    current_month = get_game_month_id()
-    roster_cap = MAX_ROSTER + (team.gold_roster_slots or 0)
-
-    # Scouting Gold: 1 Gold/mese → 1 giocatore (media fino a 6.0)
-    if team.gold_scouting_active and (team.gold_scouting_last_month or 0) < current_month:
-        if team.players.count() >= roster_cap:
-            team.gold_scouting_last_month = current_month
-            changed = True
-            notify('🔭 Scouting Gold: rosa al completo, nessun giocatore questo mese.', 'warning')
-        elif gold.spend(manager, gold.GOLD_SCOUTING_COST, 'Scouting Gold'):
-            player = generate_gold_scout_player(team.id)
-            db.session.add(player)
-            team.gold_scouting_last_month = current_month
-            changed = True
-            notify(f'🔭 Scouting Gold: ingaggiato {player.name} (media {player.avg_skill:.2f}) per 1 Gold.', 'success')
-        else:
-            team.gold_scouting_active = False
-            changed = True
-            notify('🔭 Scouting Gold disattivato: Gold insufficiente.', 'warning')
-
-    # Slot rosa extra: 1 Gold/mese per slot
-    if (team.gold_roster_slots or 0) > 0 and (team.gold_roster_last_month or 0) < current_month:
-        if gold.spend(manager, gold.GOLD_ROSTER_SLOT_COST * team.gold_roster_slots, 'Slot rosa extra'):
-            team.gold_roster_last_month = current_month
-        else:
-            team.gold_roster_slots = 0
-            notify('➖ Slot rosa extra disattivati: Gold insufficiente.', 'warning')
-        changed = True
-
-    # Slot sponsor secondario extra: 1 Gold/mese per slot
-    if (team.gold_sponsor_slots or 0) > 0 and (team.gold_sponsor_last_month or 0) < current_month:
-        if gold.spend(manager, gold.GOLD_SPONSOR_SLOT_COST * team.gold_sponsor_slots, 'Slot sponsor extra'):
-            team.gold_sponsor_last_month = current_month
-        else:
-            team.gold_sponsor_slots = 0
-            notify('➖ Slot sponsor extra disattivati: Gold insufficiente.', 'warning')
-        changed = True
-
-    if changed:
-        db.session.commit()
 
 
 # ─── CENTRALIZED DAY-TICK PROCESSING ─────────────────────────────────────────────
 
-def process_due_team_events(team):
-    """Apply every game event that has come due for a team.
-
-    Invoked on each authenticated request (see app before_request) so that
-    day/week-tick events — sponsor income, loan installments, investments,
-    stadium degradation, wellness grants, annual events — always fire as soon
-    as the game day advances, regardless of which page the manager opens.
-
-    Every underlying processor is idempotent (guarded by week/day/month/year
-    ids), so repeated calls within the same period are no-ops. Income is
-    credited before costs so the federation emergency loan only triggers when
-    the team is genuinely insolvent.
-    """
-    from app.routes.game import _process_team_freshness
-
-    # Bot teams (public championship fillers) have no manager, finances or market
-    # activity — skip the entire economic loop for them.
-    if getattr(team, 'is_bot', False):
-        return
-
-    # Global: resolve any auctions whose windows have closed (may credit/debit
-    # this team as buyer or seller).
-    _process_free_agent_auctions()
-
-    # Income first
-    _process_sponsor_payments(team)
-    _process_investments(team)
-
-    # Then costs (loans run last among financials → federation check sees final budget)
-    _process_scouting_payment(team)
-    _process_loan_payments(team)
-
-    # Non-financial / mixed
-    _process_wellness(team)
-    _process_social_weekly(team)
-    _process_social_affordability(team)
-    _process_social_monthly(team)
-    _process_stadium_degradation(team)
-    _process_annual_events(team)
-    _process_gold_features(team)
-    _process_team_freshness(team)
 
